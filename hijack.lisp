@@ -169,7 +169,18 @@ See: https://bugs.launchpad.net/sbcl/+bug/1826607"
 ;;; --- Activation / Deactivation ---
 
 (defun activate (&key (mode :hijack))
-  "Install source capture. MODE is :hijack (default) or :conforming."
+  "Install source capture. MODE is :hijack (default) or :conforming.
+
+Two parts are installed. The macro hijacks (:hijack mode) are global and stay
+until DEACTIVATE. The capturing readtable is installed with SETF of
+*READTABLE*, and (in :conforming mode) the hook with SETF of
+*MACROEXPAND-HOOK*. Those SETFs change whichever binding of the variable is
+current, so they only last as long as that binding. ASDF (PERFORM-PLAN), LOAD,
+COMPILE-FILE and SLIME/Swank requests all bind *READTABLE*; after such a
+binding unwinds, definitions are still registered but without verbatim text.
+CAPTURE-STATUS reports this state as :PARTIAL. Calling ACTIVATE again while
+already active does nothing. For capture over a known stretch of code, prefer
+WITH-SOURCE-CAPTURE, which binds both for its body."
   (when *active*
     (return-from activate t))
   ;; Save original readtable and install source-preserving one
@@ -242,3 +253,46 @@ See: https://bugs.launchpad.net/sbcl/+bug/1826607"
   (setf *active* nil)
   (setf *activation-mode* nil)
   t)
+
+;;; --- Scoped capture ---
+
+(defun capture-status ()
+  "How source capture stands in the current dynamic environment:
+  :INACTIVE  ACTIVATE has not been called (or DEACTIVATE was).
+  :ACTIVE    definitions are registered with verbatim source text.
+  :PARTIAL   ACTIVATE was called, but the binding it set *READTABLE* (or, in
+             :conforming mode, *MACROEXPAND-HOOK*) in has since unwound.
+             Definitions are registered, but without verbatim text.
+See ACTIVATE and WITH-SOURCE-CAPTURE."
+  (cond
+    ((not *active*) :inactive)
+    ((and (eq *readtable* *sourcery-readtable*)
+          (or (not (eq *activation-mode* :conforming))
+              (eq *macroexpand-hook* #'sourcery-macroexpand-hook)))
+     :active)
+    (t :partial)))
+
+(defun call-with-source-capture (thunk &key (mode :hijack))
+  "Function behind WITH-SOURCE-CAPTURE."
+  (let ((activated-here nil))
+    (unless *active*
+      (activate :mode mode)
+      (setf activated-here t))
+    (unwind-protect
+         (let ((*readtable* *sourcery-readtable*)
+               (*macroexpand-hook* (if (eq *activation-mode* :conforming)
+                                       #'sourcery-macroexpand-hook
+                                       *macroexpand-hook*)))
+           (funcall thunk))
+      (when activated-here
+        (deactivate)))))
+
+(defmacro with-source-capture ((&key (mode :hijack)) &body body)
+  "Run BODY with source capture fully installed: the capturing readtable (and,
+in :conforming mode, the macroexpand hook) is bound for BODY's dynamic extent,
+so LOAD, COMPILE-FILE and ASDF inside BODY read through it. If capture was not
+active, it is activated with MODE for BODY and deactivated afterwards;
+otherwise the existing activation (and its mode) is kept. Like ACTIVATE, the
+capturing readtable has standard syntax, so it replaces any custom readtable
+for BODY. Returns BODY's values."
+  `(call-with-source-capture (lambda () ,@body) :mode ,mode))

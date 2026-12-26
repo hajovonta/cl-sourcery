@@ -89,7 +89,25 @@ Both modes capture source text, support version history, and handle all 13 defin
 (cl-sourcery:activate :mode :conforming) ;; Standards-conforming mode
 (cl-sourcery:deactivate)                 ;; Restore originals
 (cl-sourcery:active-p)                   ;; Check status
+(cl-sourcery:capture-status)             ;; :inactive, :active or :partial
+
+;; Capture over a known stretch of code: binds the capturing readtable for
+;; the body, activating (and afterwards deactivating) if needed.
+(cl-sourcery:with-source-capture ()
+  (load "my-file.lisp"))
+(cl-sourcery:with-source-capture (:mode :conforming)
+  (asdf:load-system :my-system :force t))
 ```
+
+`activate` installs the capturing readtable with `(setf *readtable* ...)`
+(and, in conforming mode, `(setf *macroexpand-hook* ...)`). That changes
+whichever binding is current, and ASDF, `load`, `compile-file` and
+SLIME/Swank all bind `*readtable*`. So an `activate` called inside one of them,
+for example from an ASDF `perform` method, lasts only until that binding
+unwinds. After that `capture-status` returns `:partial`: definitions are still
+registered, but without verbatim text. Calling `activate` again does not
+change this. `with-source-capture` avoids the problem by binding the
+readtable itself.
 
 ### Query
 

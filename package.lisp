@@ -25,6 +25,8 @@
    #:activate
    #:deactivate
    #:active-p
+   #:capture-status
+   #:with-source-capture
    ;; Scanner
    #:scan-file
    #:scan-file-to-registry

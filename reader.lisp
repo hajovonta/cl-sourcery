@@ -17,9 +17,65 @@ Keyed by the exact cons cell returned from read, so at expansion time we can
 retrieve the text for the specific form being expanded.")
 
 (defun get-source-text-for (form)
-  "Retrieve the source text associated with FORM, or *last-source-text* as fallback."
+  "Retrieve the source text associated with FORM. Falls back to
+*LAST-SOURCE-TEXT* only when that text plausibly is FORM's source (see
+TEXT-MATCHES-FORM-P): the fallback covers forms that are equal to, but not the
+same cons as, what the reader returned. Without the check, a definition whose
+text was never captured (e.g. read while the capturing readtable was not
+installed) would be registered with the text of an unrelated form."
   (or (gethash form *source-text-map*)
-      *last-source-text*))
+      (let ((text *last-source-text*))
+        (when (and text (text-matches-form-p text form))
+          text))))
+
+(defun text-head-tokens (text)
+  "The first two tokens of the list form in TEXT, as strings: the head (e.g.
+\"defun\") and the name. A name written as a list, like (setf foo) or
+(my-struct (:constructor ...)), yields the first token inside it. Returns
+NIL if TEXT does not start with an open paren."
+  (let ((len (length text))
+        (pos 0))
+    (labels ((skip-space ()
+               (loop while (and (< pos len)
+                                (member (char text pos) '(#\Space #\Tab #\Newline #\Return #\Page)))
+                     do (incf pos)))
+             (token ()
+               (skip-space)
+               (when (and (< pos len) (char= (char text pos) #\())
+                 (incf pos)
+                 (skip-space))
+               (let ((start pos))
+                 (loop while (and (< pos len)
+                                  (not (member (char text pos)
+                                               '(#\Space #\Tab #\Newline #\Return #\Page #\( #\)))))
+                       do (incf pos))
+                 (subseq text start pos))))
+      (skip-space)
+      (when (and (< pos len) (char= (char text pos) #\())
+        (incf pos)
+        (let* ((head (token))
+               (name (token)))
+          (list head name))))))
+
+(defun token-designates-p (token name)
+  "True if TOKEN, as written in source, names NAME (a symbol or string).
+Ignores a package prefix, surrounding |bars| or \"quotes\", and case."
+  (let* ((colon (position #\: token :from-end t))
+         (bare (string-trim "|\"" (if colon (subseq token (1+ colon)) token))))
+    (and (plusp (length bare))
+         (string-equal bare (if (symbolp name) (symbol-name name) name)))))
+
+(defun text-matches-form-p (text form)
+  "True if TEXT looks like the source of FORM: same head operator and same
+definition name. Conservative: any doubt returns NIL."
+  (when (and (consp form) (symbolp (car form)) (consp (cdr form)))
+    (let* ((name (cadr form))
+           (name (if (and (consp name) (symbolp (car name))) (car name) name))
+           (tokens (text-head-tokens text)))
+      (and tokens
+           (or (symbolp name) (stringp name))
+           (token-designates-p (first tokens) (car form))
+           (token-designates-p (second tokens) name)))))
 
 (defvar *sourcery-readtable* (copy-readtable nil)
   "Readtable with source-capturing ( reader macro.")

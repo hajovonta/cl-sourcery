@@ -12,4 +12,5 @@
                              (:file "suite-scanner")
                              (:file "suite-version-history")
                              (:file "suite-hardened")
-                             (:file "suite-conforming")))))
+                             (:file "suite-conforming")
+                             (:file "suite-scoped-capture")))))
